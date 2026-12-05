@@ -16290,5 +16290,19 @@
     ],
     "bonusNo": 43,
     "firstPrizeAmount": 1759099758
+  },
+  {
+    "drwNo": 1253,
+    "date": "2026-12-05",
+    "numbers": [
+      6,
+      12,
+      16,
+      20,
+      32,
+      41
+    ],
+    "bonusNo": 18,
+    "firstPrizeAmount": 1681434985
   }
 ]
