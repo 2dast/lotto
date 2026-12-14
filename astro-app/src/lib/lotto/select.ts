@@ -8,9 +8,11 @@ import { ALL_NUMBERS } from "./score";
 
 export const DEFAULT_CANDIDATE_COUNT = 20000;
 
-// 목적함수 가중치. 점수(안의 컨셉)를 주축으로 두고 커버리지는 보조로만 둔다.
+// 목적함수 가중치. 후보 20,000개의 600~1254회 walk-forward 측정으로 정했다:
+// W_COVER 0.3이면 점수 항이 압도해 컨셉만 기존의 2~9배로 강해지고 덮는 번호 수(최대 30)는 20~22개에 그친다.
+// 1.5에서 컨셉은 기존 방식 이상으로 유지되고(2안 최근20 출현 5.37 대 5.36) 덮는 번호는 28~30개로 늘어난다.
 const W_SCORE = 1;
-const W_COVER = 0.3;
+const W_COVER = 1.5;
 const W_OVERLAP = 1; // 이미 고른 세트와 3개 이상 겹칠 때마다
 const W_CONCENTRATION = 1; // 같은 번호가 3번째로 들어갈 때
 const OVERLAP_LIMIT = 3;

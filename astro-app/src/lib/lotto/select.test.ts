@@ -98,6 +98,20 @@ describe("generateSelectedPredictions", () => {
     expect(selected).toBe(0);
   });
 
+  it("5세트가 덮는 서로 다른 번호 수가 기존 방식보다 늘어난다", () => {
+    // 실제 scoreNumbers 값 범위(대략 0.4~0.9)에 맞춘 점수. 격차가 극단적이면 점수 항이 커버 항을 이긴다.
+    const hot: Record<number, number> = Object.fromEntries(ALL_NUMBERS.map((n) => [n, n <= 22 ? 0.8 : 0.45]));
+    const covered = (sets: number[][]) => new Set(sets.flat()).size;
+    let selected = 0;
+    let baseline = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      selected += covered(generateSelectedPredictions(rules, hot, undefined, createRng(seed), CANDIDATES));
+      baseline += covered(generatePredictions(rules, hot, undefined, createRng(seed)));
+    }
+    expect(selected).toBeGreaterThan(baseline);
+    expect(selected / 20).toBeGreaterThanOrEqual(27); // 최대 30
+  });
+
   it("hot 컨셉: 높은 점수 번호 쪽 경향이 기존 방식의 90% 이상 유지된다", () => {
     const hot: Record<number, number> = Object.fromEntries(ALL_NUMBERS.map((n) => [n, n <= 20 ? 1 : 0.1]));
     const avgScore = (sets: number[][]) =>
