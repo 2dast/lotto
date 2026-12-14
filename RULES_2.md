@@ -1,7 +1,7 @@
 # 예측 조건 (2안 — 1안과 반대 방향 베팅)
 
 한 줄에 조건 하나씩 적습니다. `#`으로 시작하면 주석(무시)입니다.
-조건을 추가/삭제/수정할 때는 이 줄들만 건드리면 됩니다 — `predict.py`가 매번 새로 읽어서 해석합니다.
+조건을 추가/삭제/수정할 때는 이 줄들만 건드리면 됩니다 — 예측을 만들 때마다 Astro 로더(`predictions-loader.ts`)가 이 파일을 새로 읽어서 해석합니다.
 
 이 파일은 RULES.md(1안)와 상관관계를 최대한 낮추기 위한 "반대 취향" 버전입니다:
 - 1안은 최근 자주 나온 번호를 우대(`freq_mode hot`), 2안은 반대로 최근 안 나온 번호를 우대(`freq_mode cold`).
@@ -27,14 +27,8 @@ freq_mode cold             # 1안(hot)과 반대로 "최근 안 나온 번호" �
 
 ## 실행 방법
 
-```
-py scripts/predict.py --rules RULES_2.md --out-prefix predictions2
-```
-
-`predictions/round_<n>/predictions2_<n>_<타임스탬프>.json`으로 저장되며,
-1안 파일명(`predictions_...json`)과 접두사가 달라 대시보드/리포트 스크립트가
-1안만 인식하는 기존 동작에는 영향을 주지 않습니다 (2안을 대시보드에 반영하는
-작업은 별도로 진행 예정).
+별도 실행 명령은 없습니다. 빌드 또는 매주 자동 실행(GitHub Actions) 때 로더가 `RULES.md`(1안)와 이 파일(2안)을 함께 읽어
+`predictions/round_<n>/predictions_<n>_<타임스탬프>.json` 한 파일에 `option1`·`option2`로 저장하고, 대시보드와 리포트에 둘 다 반영됩니다.
 
 ## 조건 종류 설명
 
