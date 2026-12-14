@@ -18,7 +18,6 @@ import { overlapCount } from "../../lib/lotto/select";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REAL_RULES_PATH = path.resolve(__dirname, "../../../../RULES.md");
 const REAL_RULES_2_PATH = path.resolve(__dirname, "../../../../RULES_2.md");
-const REAL_RULES_3_PATH = path.resolve(__dirname, "../../../../RULES_3.md");
 
 // 합성 데이터는 필터 탈락률이 높아 기본 후보 수(20,000)로는 느리다. 테스트는 줄여서 돌린다.
 const FAST = 300;
@@ -103,8 +102,8 @@ describe("generateOption: 실제 데이터 + 운영 기본 후보 수", () => {
 });
 
 describe("generateOption: recent_max", () => {
-  it("keeps every set within the recent_max limit for all three rule files", () => {
-    for (const rulesPath of [REAL_RULES_PATH, REAL_RULES_2_PATH, REAL_RULES_3_PATH]) {
+  it("keeps every set within the recent_max limit for both rule files", () => {
+    for (const rulesPath of [REAL_RULES_PATH, REAL_RULES_2_PATH]) {
       // 시드가 회차로 정해지므로, 같은 입력을 반복하지 않도록 회차 수를 바꿔 가며 확인한다.
       for (let i = 0; i < 20; i++) {
         const draws = makeDraws(60 + i);
@@ -131,7 +130,6 @@ describe("generateAndSavePredictions", () => {
         rulesPath: path.join(tmpdir(), "missing-rules.md"),
         rules2Path: REAL_RULES_2_PATH,
         outputDir,
-        candidateCount: FAST,
       }),
     ).toThrow();
   });
@@ -206,27 +204,6 @@ describe("generateAndSavePredictions", () => {
       candidateCount: FAST,
     });
     expect(result.option2).toBeNull();
-  });
-
-  it("generates option3 from rules3Path and sets it to null when omitted", () => {
-    const draws = makeDraws(30);
-    const withThird = generateAndSavePredictions(draws, {
-      rulesPath: REAL_RULES_PATH,
-      rules2Path: REAL_RULES_2_PATH,
-      rules3Path: REAL_RULES_3_PATH,
-      outputDir: tempDir(),
-      candidateCount: FAST,
-    });
-    expect(withThird.option3).not.toBeNull();
-    expect(withThird.option3!.predictions.length).toBeGreaterThan(0);
-
-    const withoutThird = generateAndSavePredictions(draws, {
-      rulesPath: REAL_RULES_PATH,
-      rules2Path: REAL_RULES_2_PATH,
-      outputDir: tempDir(),
-      candidateCount: FAST,
-    });
-    expect(withoutThird.option3).toBeNull();
   });
 });
 

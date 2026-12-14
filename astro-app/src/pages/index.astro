@@ -9,25 +9,26 @@ interface PredictionEntry {
   generated_at: string;
   predictions: number[][];
   option2: number[][] | null;
-  option3: number[][] | null;
 }
 
 const BALL_CLASSES = ["ball-yellow", "ball-blue", "ball-red", "ball-grey", "ball-green"];
 const BALL_CLASS_BY_NUMBER = Array.from({ length: 46 }, (_, n) => (n === 0 ? "" : BALL_CLASSES[ballZoneIndex(n)]));
-function numberBallHtml(n: number): string {
-  return `<span class="number-ball ${BALL_CLASS_BY_NUMBER[n]}">${n}</span>`;
+function numberBallHtml(n: number, extraLabel?: string): string {
+  const aria = extraLabel ? ` aria-label="${extraLabel}"` : "";
+  return `<span class="number-ball ${BALL_CLASS_BY_NUMBER[n]}"${aria}>${n}</span>`;
 }
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const baseUrl = import.meta.env.BASE_URL;
+function withBase(subpath: string): string {
+  return `${baseUrl}/${subpath}`.replace(/\/{2,}/g, "/");
+}
 
 const drawEntries = await getCollection("draws");
 const draws = drawEntries.map((e) => e.data).sort((a, b) => a.drwNo - b.drwNo);
 const latestDraw = draws[draws.length - 1];
 
 const predictionEntries = await getCollection("predictions");
-// predict.py가 예전엔 {"predictions": [...]} 형태(1안만)로 저장했다 — 그 시절 파일도 계속 읽을 수 있게
-// option1이 없는 레거시 파일은 최상위 predictions 필드로 폴백한다 (build_dashboard.py의
-// option1_predictions/option2_predictions와 동일한 처리).
 const allPredictions: PredictionEntry[] = predictionEntries
   .map((e) => {
     const raw = e.data as typeof e.data & { predictions?: number[][] };
@@ -38,7 +39,6 @@ const allPredictions: PredictionEntry[] = predictionEntries
       generated_at: e.data.generated_at,
       predictions: e.data.option1?.predictions ?? raw.predictions ?? [],
       option2: e.data.option2 ? e.data.option2.predictions : null,
-      option3: e.data.option3 ? e.data.option3.predictions : null,
     };
   })
   .sort((a, b) => (a.generated_at < b.generated_at ? 1 : a.generated_at > b.generated_at ? -1 : 0));
@@ -48,7 +48,6 @@ const predFilename = latestPrediction?.file ?? "";
 const nextDraw = latestPrediction ? latestPrediction.based_on_drwNo + 1 : 0;
 
 const rounds = [...new Set(allPredictions.map((e) => e.next_draw))].sort((a, b) => b - a);
-
 const recentDraws = draws.slice(-5).slice().reverse();
 
 function nextDrawDateLabel(draw: typeof latestDraw): string {
@@ -60,9 +59,9 @@ function nextDrawDateLabel(draw: typeof latestDraw): string {
   const nextUtc = Date.UTC(nextDate.getUTCFullYear(), nextDate.getUTCMonth(), nextDate.getUTCDate());
   const dDay = Math.round((nextUtc - todayUtc) / (24 * 60 * 60 * 1000));
   const nextDateLabel = nextDate.toISOString().slice(0, 10);
-  if (dDay > 0) return `다음 추첨 ${nextDateLabel} (D-${dDay})`;
-  if (dDay === 0) return `다음 추첨 ${nextDateLabel} (오늘)`;
-  return `다음 추첨 ${nextDateLabel} (결과 반영 대기)`;
+  if (dDay > 0) return `다음 추첨 ${nextDateLabel} · D-${dDay}`;
+  if (dDay === 0) return `다음 추첨 ${nextDateLabel} · 오늘 추첨`;
+  return `다음 추첨 ${nextDateLabel} · 결과 반영 대기`;
 }
 const ddayLabel = nextDrawDateLabel(latestDraw);
 
@@ -70,24 +69,38 @@ const nowKst = new Date(Date.now() + KST_OFFSET_MS);
 const pad = (n: number) => String(n).padStart(2, "0");
 const generatedAtLabel = `${nowKst.getUTCFullYear()}-${pad(nowKst.getUTCMonth() + 1)}-${pad(nowKst.getUTCDate())} ${pad(nowKst.getUTCHours())}:${pad(nowKst.getUTCMinutes())}`;
 
-const drawsByNo: Record<number, number[]> = {};
-for (const d of draws) drawsByNo[d.drwNo] = d.numbers;
+interface DrawSummary {
+  numbers: number[];
+  bonusNo: number;
+  date: string;
+  firstPrizeAmount?: number;
+}
+const drawsByNo: Record<number, DrawSummary> = {};
+for (const d of draws) {
+  drawsByNo[d.drwNo] = {
+    numbers: d.numbers,
+    bonusNo: d.bonusNo,
+    date: d.date,
+    firstPrizeAmount: d.firstPrizeAmount,
+  };
+}
 
-// 사이드바 회차 그룹: reports/ 디렉터리 대신 predictions 컬렉션을 회차(next_draw) 기준으로 묶어 사용한다.
-// (T9에서 reports 목록 페이지를 별도로 이식할 예정 — 이 사이드바 링크가 가리키는 report 파일이
-// 아직 생성되지 않았을 수 있다는 점에 유의.)
 const sidebarGroups: { nextDraw: number; items: PredictionEntry[] }[] = rounds.map((r) => ({
   nextDraw: r,
   items: allPredictions.filter((p) => p.next_draw === r),
 }));
 const VISIBLE_GROUPS = 10;
+const homeHref = withBase("");
 ---
 
+<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="icon" href={`${import.meta.env.BASE_URL}/favicon.svg`.replace(/\/{2,}/g, "/")} />
+  <meta name="theme-color" id="meta-theme-color" content="#f7f8fa" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="icon" href={withBase("favicon.svg")} />
   <title>로또 대시보드</title>
   <script is:inline>
     (function () {
@@ -97,7 +110,7 @@ const VISIBLE_GROUPS = 10;
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
   <style is:global>
     :root {
       color-scheme: light;
@@ -110,6 +123,7 @@ const VISIBLE_GROUPS = 10;
       --grey-100: oklch(0.957 0.005 247);
       --grey-50:  oklch(0.978 0.003 247);
       --white:    oklch(1.000 0.000 0);
+      --surface-canvas: var(--grey-50);
       --red-500:  oklch(0.628 0.218 22);
       --green-500: oklch(0.493 0.143 154);
       --ball-yellow: oklch(0.853 0.156 86);
@@ -134,7 +148,8 @@ const VISIBLE_GROUPS = 10;
         --grey-200: #35363a;
         --grey-100: #232428;
         --grey-50:  #1d1e21;
-        --white:    #16171a;
+        --white:    #1d1e21;
+        --surface-canvas: #16171a;
         --red-500:  #d9736b;
         --green-500: #4fa688;
         --text-tertiary: rgba(236, 235, 230, 0.58);
@@ -151,40 +166,101 @@ const VISIBLE_GROUPS = 10;
       --grey-200: #35363a;
       --grey-100: #232428;
       --grey-50:  #1d1e21;
-      --white:    #16171a;
+      --white:    #1d1e21;
+      --surface-canvas: #16171a;
       --red-500:  #d9736b;
       --green-500: #4fa688;
       --text-tertiary: rgba(236, 235, 230, 0.58);
       --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30), 0 1px 1px rgba(0, 0, 0, 0.20);
     }
+
     * { box-sizing: border-box; }
     body {
-      margin: 0; color: var(--text-primary); background: var(--white);
+      margin: 0;
+      color: var(--text-primary);
+      background: var(--surface-canvas);
       font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
     }
-    .h3 { font-size: 20px; font-weight: 700; line-height: 1.35; letter-spacing: -0.015em; margin: 0 0 12px; }
-    .body-1 { font-size: 15px; font-weight: 400; line-height: 1.5; letter-spacing: -0.005em; margin: 0; }
-    .caption { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--text-tertiary); margin: 8px 0 0; }
-    .footnote { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--text-tertiary); margin-top: 24px; }
+
+    .skip-link {
+      position: absolute;
+      top: -48px;
+      left: 12px;
+      z-index: 100;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--blue-500);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus { top: 10px; }
+
+    button, a, select {
+      touch-action: manipulation;
+    }
+    :where(button, a, select):focus-visible {
+      outline: 2px solid var(--blue-500);
+      outline-offset: 2px;
+    }
+
+    .h3 { font-size: 18px; font-weight: 700; line-height: 1.35; letter-spacing: -0.015em; margin: 0; text-wrap: balance; }
+    .body-1 { font-size: 14px; font-weight: 400; line-height: 1.5; letter-spacing: -0.005em; margin: 0; }
+    .caption { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--text-tertiary); margin: 0; }
+    .footnote { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--text-tertiary); margin: 0; }
     .table-numeric { font-variant-numeric: tabular-nums; }
 
     .top-nav {
-      height: 56px; flex: none; display: flex; align-items: center; gap: 12px; justify-content: space-between;
-      padding: 0 20px; background: var(--white); border-bottom: 1px solid var(--border-secondary);
+      height: 56px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      justify-content: space-between;
+      padding: 0 20px;
+      background: var(--white);
+      border-bottom: 1px solid var(--border-secondary);
     }
-    .top-nav .title-1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; flex: none; }
+    .top-nav .title-1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      flex: none;
+      text-wrap: balance;
+    }
     .nav-select-row { flex: 1; justify-content: flex-end; min-width: 0; }
     .menu-btn {
-      display: none; flex: none; width: 36px; height: 36px; border: none; background: none;
-      border-radius: 12px; cursor: pointer; align-items: center; justify-content: center;
+      display: none;
+      flex: none;
+      width: 36px;
+      height: 36px;
+      border: none;
+      background: none;
+      color: var(--text-primary);
+      border-radius: 10px;
+      cursor: pointer;
+      align-items: center;
+      justify-content: center;
     }
     .menu-btn:hover { background: var(--grey-100); }
     .menu-btn svg { width: 20px; height: 20px; }
     .theme-btn {
-      flex: none; width: 36px; height: 36px; border: none; background: none; color: var(--text-secondary);
-      border-radius: 12px; cursor: pointer; align-items: center; justify-content: center; display: flex;
+      flex: none;
+      width: 36px;
+      height: 36px;
+      border: none;
+      background: none;
+      color: var(--text-secondary);
+      border-radius: 10px;
+      cursor: pointer;
+      align-items: center;
+      justify-content: center;
+      display: flex;
     }
-    .theme-btn:hover { background: var(--grey-100); }
+    .theme-btn:hover { background: var(--grey-100); color: var(--text-primary); }
     .theme-btn svg { width: 18px; height: 18px; }
     .theme-btn .icon-moon { display: none; }
     :root[data-theme="dark"] .theme-btn .icon-sun { display: none; }
@@ -196,129 +272,456 @@ const VISIBLE_GROUPS = 10;
     .sidebar-backdrop { display: none; }
 
     .layout { display: flex; height: calc(100vh - 56px); position: relative; }
-    .sidebar { width: 260px; flex: none; overflow-y: auto; border-right: 1px solid var(--border-secondary); background: var(--grey-50); }
+    .sidebar {
+      width: 256px;
+      flex: none;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-right: 1px solid var(--border-secondary);
+      background: var(--white);
+    }
 
     @media (max-width: 768px) {
+      .top-nav { padding: 0 12px; gap: 8px; }
       .menu-btn { display: inline-flex; }
       .top-nav .title-1 {
         position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
       }
-      .nav-select-row select { max-width: 40vw; }
+      .nav-select-row select { max-width: 38vw; }
       .layout { position: relative; overflow: hidden; }
       .sidebar {
-        position: fixed; top: 56px; bottom: 0; left: 0; z-index: 20; width: 78vw; max-width: 320px;
-        box-shadow: var(--shadow-1); transform: translateX(-100%); transition: transform 200ms cubic-bezier(0.16,1,0.3,1);
+        position: fixed;
+        top: 56px;
+        bottom: 0;
+        left: 0;
+        z-index: 20;
+        width: 78vw;
+        max-width: 320px;
+        box-shadow: var(--shadow-1);
+        transform: translateX(-100%);
+        transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
       }
       .sidebar.is-open { transform: translateX(0); }
       .sidebar-backdrop {
-        display: block; position: fixed; inset: 56px 0 0 0; background: oklch(0 0 0 / 0.32);
-        z-index: 15; opacity: 0; pointer-events: none; transition: opacity 200ms ease;
+        display: block;
+        position: fixed;
+        inset: 56px 0 0 0;
+        background: oklch(0 0 0 / 0.36);
+        z-index: 15;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 200ms ease;
       }
       .sidebar-backdrop.is-open { opacity: 1; pointer-events: auto; }
     }
-    .sidebar-title { font-size: 12px; font-weight: 700; color: var(--text-tertiary); letter-spacing: 0.02em; padding: 16px 16px 8px; margin: 0; }
-    .sidebar > ul { list-style: none; margin: 0; padding: 8px 8px 12px; }
+
+    .sidebar-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-tertiary);
+      letter-spacing: 0.02em;
+      padding: 16px 16px 6px;
+      margin: 0;
+    }
+    .sidebar > ul { list-style: none; margin: 0; padding: 6px 8px 12px; }
     .home-link {
-      display: block; padding: 8px 12px; margin: 8px 8px 6px; border-radius: 12px;
-      font-size: 15px; font-weight: 600; color: var(--text-secondary); text-decoration: none;
+      display: block;
+      padding: 9px 12px;
+      margin: 8px 8px 4px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-decoration: none;
       border-left: 3px solid transparent;
     }
-    .home-link:hover { background: var(--grey-100); }
+    .home-link:hover { background: var(--grey-100); color: var(--text-primary); }
     .home-link.active { background: var(--blue-50); color: var(--blue-500); border-left-color: var(--blue-500); }
 
     .draw-group { margin-bottom: 2px; }
     .draw-group.is-hidden { display: none; }
-    .draw-header { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: none; cursor: pointer; padding: 8px 8px; border-radius: 12px; font: inherit; text-align: left; }
-    .draw-header:hover { background: var(--grey-100); }
-    .draw-header .chevron { font-size: 10px; color: var(--grey-400); transition: transform 200ms cubic-bezier(0.16,1,0.3,1); flex: none; }
-    .draw-header[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-    .draw-label { flex: 1; font-size: 12.5px; font-weight: 600; }
-    .draw-count { font-size: 10.5px; color: var(--text-secondary); background: var(--grey-100); border-radius: 999px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
-    .draw-body { list-style: none; margin: 0; padding: 0; max-height: 0; overflow: hidden; transition: max-height 200ms cubic-bezier(0.16,1,0.3,1); }
-    .draw-body[data-open="true"] { max-height: 400px; }
-    .draw-body li a { display: block; padding: 6px 10px 6px 27px; font-size: 12.5px; text-decoration: none; color: var(--text-secondary); border-radius: 12px; margin: 1px 4px; border-left: 3px solid transparent; font-variant-numeric: tabular-nums; }
-    .draw-body li a:hover { background: var(--grey-100); }
-    .draw-body li a.active { background: var(--blue-50); color: var(--blue-500); font-weight: 600; border-left-color: var(--blue-500); }
-    #more-btn {
-      width: calc(100% - 16px); margin: 8px 8px 12px; padding: 9px; border: 1px dashed var(--border-secondary); border-radius: 12px;
-      background: none; font: inherit; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+    .draw-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: none;
+      border: none;
+      color: var(--text-primary);
+      cursor: pointer;
+      padding: 8px 10px;
+      border-radius: 10px;
+      font: inherit;
+      text-align: left;
     }
-    #more-btn:hover { background: var(--grey-100); border-style: solid; }
+    .draw-header:hover { background: var(--grey-100); }
+    .draw-header .chevron {
+      font-size: 10px;
+      color: var(--grey-400);
+      transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      flex: none;
+    }
+    .draw-header[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+    .draw-label { flex: 1; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .draw-count {
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--grey-100);
+      border-radius: 999px;
+      padding: 1px 7px;
+      font-variant-numeric: tabular-nums;
+    }
+    .draw-body-wrap {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .draw-body-wrap[data-open="true"] { grid-template-rows: 1fr; }
+    .draw-body { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+    .draw-body li a {
+      display: block;
+      padding: 6px 10px 6px 26px;
+      font-size: 12.5px;
+      text-decoration: none;
+      color: var(--text-secondary);
+      border-radius: 8px;
+      margin: 1px 4px;
+      border-left: 3px solid transparent;
+      font-variant-numeric: tabular-nums;
+    }
+    .draw-body li a:hover { background: var(--grey-100); color: var(--text-primary); }
+    .draw-body li a.active { background: var(--blue-50); color: var(--blue-500); font-weight: 600; border-left-color: var(--blue-500); }
 
-    .main { flex: 1; overflow-y: auto; }
+    #more-btn {
+      width: calc(100% - 16px);
+      margin: 8px 8px 12px;
+      padding: 9px;
+      border: 1px dashed var(--border-secondary);
+      border-radius: 10px;
+      background: none;
+      font: inherit;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    #more-btn:hover { background: var(--grey-100); border-style: solid; color: var(--text-primary); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sidebar,
+      .sidebar-backdrop,
+      .draw-header .chevron,
+      .draw-body-wrap {
+        transition: none;
+      }
+    }
+
+    .main { flex: 1; overflow-y: auto; min-width: 0; }
     #dashboard-view {
-      max-width: 1440px; margin: 0 auto; padding: 24px; box-sizing: border-box;
-      display: grid; grid-template-columns: 1fr; gap: 16px;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
     }
     @media (min-width: 769px) {
-      #dashboard-view { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #dashboard-view { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 768px) {
-      #dashboard-view { padding: 16px; }
+      #dashboard-view { padding: 14px; gap: 12px; }
     }
     #dashboard-view[hidden] { display: none; }
-    .dash-footer {
-      grid-column: 1 / -1; display: flex; gap: 16px; flex-wrap: wrap;
-      padding-top: 16px; border-top: 1px solid var(--border-secondary);
+
+    .status-banner {
+      grid-column: 1 / -1;
+      background: var(--white);
+      border: 1px solid var(--border-secondary);
+      border-radius: 14px;
+      padding: 14px 18px;
+      box-shadow: var(--shadow-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
     }
-    .dash-footer .footnote { margin: 0; }
-    .recent-card { grid-column: 1 / -1; }
+    .status-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      min-width: 0;
+    }
+    .status-round {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--blue-50);
+      color: var(--blue-500);
+      font-variant-numeric: tabular-nums;
+    }
+    .status-balls {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .status-balls .number-ball {
+      width: 26px;
+      height: 26px;
+      font-size: 12px;
+      margin-right: 0;
+    }
+    .bonus-sep {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      margin: 0 2px;
+    }
+    .status-prize {
+      font-size: 13px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .status-prize strong {
+      color: var(--text-primary);
+      font-weight: 700;
+    }
+
     .card {
-      border: 1px solid var(--border-secondary); border-radius: 16px; box-shadow: var(--shadow-1);
-      padding: 20px; margin-bottom: 0;
+      background: var(--white);
+      border: 1px solid var(--border-secondary);
+      border-radius: 16px;
+      box-shadow: var(--shadow-1);
+      padding: 20px;
+      min-width: 0;
     }
-    .card .h3 { margin-bottom: 12px; }
-    .pred-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-    .pred-header .h3 { margin: 0; }
+    @media (max-width: 768px) {
+      .card { padding: 16px; }
+    }
+    .recent-card { grid-column: 1 / -1; }
+
+    .pred-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .pred-heading-group { min-width: 0; }
+    .pred-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .strategy-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--grey-100);
+      color: var(--text-secondary);
+    }
+    .pred-sub {
+      font-size: 12.5px;
+      color: var(--text-tertiary);
+      margin: 0;
+      line-height: 1.4;
+    }
+
+    .copy-btn {
+      flex: none;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-secondary);
+      background: var(--grey-50);
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .copy-btn:hover { background: var(--grey-100); color: var(--text-primary); }
+    .copy-btn.copied {
+      border-color: var(--blue-500);
+      background: var(--blue-50);
+      color: var(--blue-500);
+    }
+
     .select-row { display: flex; gap: 8px; }
     .select-row select {
-      font: inherit; font-size: 13px; font-weight: 600; color: var(--text-primary);
-      background: var(--grey-50); border: 1px solid var(--border-secondary); border-radius: 8px;
-      padding: 8px 12px; min-height: 32px; box-sizing: border-box; cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      background: var(--grey-50);
+      border: 1px solid var(--border-secondary);
+      border-radius: 8px;
+      padding: 6px 10px;
+      min-height: 34px;
+      cursor: pointer;
+      font-variant-numeric: tabular-nums;
     }
+
     .number-ball {
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 32px; height: 32px; border-radius: 999px; margin-right: 6px;
-      font-size: 15px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+      flex: none;
     }
     .number-ball.ball-yellow { background: var(--ball-yellow); color: #1c1c1c; }
-    .number-ball.ball-blue { background: var(--ball-blue); }
-    .number-ball.ball-red { background: var(--ball-red); }
-    .number-ball.ball-grey { background: var(--ball-grey); }
-    .number-ball.ball-green { background: var(--ball-green); }
-    .number-ball.hit { outline: 2px solid var(--green-500); outline-offset: 1px; }
+    .number-ball.ball-blue   { background: var(--ball-blue); }
+    .number-ball.ball-red    { background: var(--ball-red); }
+    .number-ball.ball-grey   { background: var(--ball-grey); }
+    .number-ball.ball-green  { background: var(--ball-green); }
+    .number-ball.hit {
+      box-shadow: 0 0 0 2px var(--white), 0 0 0 4px var(--text-primary);
+    }
+    .number-ball.miss {
+      opacity: 0.36;
+    }
+
+    .pred-summary {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .pred-summary:empty { display: none; }
 
     ul.pred-list { list-style: none; margin: 0; padding: 0; }
-    .pred-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-secondary); }
-    .pred-row:last-child { border-bottom: none; }
-    .set-idx { color: var(--text-tertiary); width: 16px; font-size: 12px; font-weight: 500; flex: none; }
-    .set-nums { line-height: 1; min-width: 0; }
-    .set-nums .number-ball { width: 28px; height: 28px; font-size: 13px; margin-right: 4px; }
+    .pred-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border-secondary);
+    }
+    .pred-row:last-child { border-bottom: none; padding-bottom: 2px; }
+    .pred-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .set-idx {
+      color: var(--text-tertiary);
+      width: 16px;
+      font-size: 12px;
+      font-weight: 600;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .set-nums {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      min-width: 0;
+    }
+    .row-hit-tag {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--blue-50);
+      color: var(--blue-500);
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .row-hit-tag.dim {
+      background: var(--grey-100);
+      color: var(--text-tertiary);
+    }
 
     .recent-list { list-style: none; margin: 0; padding: 0; }
-    .recent-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--border-secondary); }
-    .recent-row:last-child { border-bottom: none; }
-    .recent-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .recent-no { font-size: 13px; font-weight: 700; flex: none; }
-    .recent-date { font-size: 12px; color: var(--text-tertiary); flex: none; }
-    .recent-balls { line-height: 1; }
-    .recent-balls .number-ball { width: 26px; height: 26px; font-size: 12px; margin-right: 4px; }
-    .recent-amount { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); flex: none; }
+    .recent-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border-secondary);
+    }
+    .recent-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .recent-meta {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 132px;
+    }
+    .recent-no { font-size: 13.5px; font-weight: 700; }
+    .recent-date { font-size: 12px; color: var(--text-tertiary); }
+    .recent-balls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .recent-balls .number-ball {
+      width: 26px;
+      height: 26px;
+      font-size: 12px;
+    }
+    .recent-amount {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-left: auto;
+    }
 
     .accuracy-badge {
-      display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 10px;
-      font-size: 15px; font-weight: 600; background: var(--blue-50); color: var(--blue-500);
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 2px 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--blue-50);
+      color: var(--blue-500);
     }
     .accuracy-badge.dim { background: var(--grey-100); color: var(--text-secondary); }
+
+    .dash-footer {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px 16px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+    }
 
     iframe { display: block; width: 100%; height: 100%; border: none; }
     iframe[hidden] { display: none; }
   </style>
 </head>
 <body>
+  <a href="#main-content" class="skip-link">본문으로 건너뛰기</a>
   <header class="top-nav">
     <button class="menu-btn" id="menu-btn" type="button" aria-label="리포트 목록 열기" aria-expanded="false" aria-controls="sidebar">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
     </button>
     <h1 class="title-1">로또 대시보드</h1>
     <div class="select-row nav-select-row">
@@ -327,18 +730,18 @@ const VISIBLE_GROUPS = 10;
           <option value={r} selected={r === nextDraw}>{r}회차</option>
         ))}
       </select>
-      <select id="file-select" aria-label="예측 파일 선택"></select>
+      <select id="file-select" aria-label="예측 생성 시각 선택"></select>
     </div>
-    <button class="theme-btn" id="theme-btn" type="button" aria-label="다크 모드 전환">
-      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
-      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+    <button class="theme-btn" id="theme-btn" type="button" aria-label="다크 모드로 전환">
+      <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+      <svg class="icon-moon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
     </button>
   </header>
   <div class="layout">
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
-    <nav class="sidebar" id="sidebar">
+    <nav class="sidebar" id="sidebar" aria-label="회차별 리포트 탐색">
       <p class="sidebar-title">리포트 목록</p>
-      <a href="#" id="home-link" class="home-link active">대시보드 홈</a>
+      <a href={homeHref} id="home-link" class="home-link active">대시보드 홈</a>
       {sidebarGroups.length === 0 ? (
         <p class="caption" style="padding:8px 16px">아직 생성된 리포트가 없습니다.</p>
       ) : (
@@ -346,81 +749,119 @@ const VISIBLE_GROUPS = 10;
           {sidebarGroups.map((group, gi) => (
             <li class={`draw-group${gi >= VISIBLE_GROUPS ? " is-hidden" : ""}`}>
               <button class="draw-header" type="button" aria-expanded="false">
-                <span class="chevron">&#9656;</span>
+                <span class="chevron" aria-hidden="true">&#9656;</span>
                 <span class="draw-label">{group.nextDraw}회차 예측</span>
                 <span class="draw-count">{group.items.length}</span>
               </button>
-              <ul class="draw-body">
-                {group.items.map((item) => (
-                  <li><a href="#" data-src={`${import.meta.env.BASE_URL}/reports/${group.nextDraw}/${item.file.replace(/\.json$/, "")}/`.replace(/\/{2,}/g, "/")}>{item.generated_at.replace("T", " ").slice(0, 16)}</a></li>
-                ))}
-              </ul>
+              <div class="draw-body-wrap" data-open="false">
+                <ul class="draw-body">
+                  {group.items.map((item) => {
+                    const reportHref = withBase(`reports/${group.nextDraw}/${item.file.replace(/\.json$/, "")}/`);
+                    return (
+                      <li>
+                        <a href={reportHref} data-src={reportHref}>{item.generated_at.replace("T", " ").slice(0, 16)}</a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </li>
           ))}
         </ul>
       )}
       {sidebarGroups.length > VISIBLE_GROUPS && (
-        <button id="more-btn" type="button">더보기 ({sidebarGroups.length - VISIBLE_GROUPS}개 회차)</button>
+        <button id="more-btn" type="button">이전 회차 더보기 ({sidebarGroups.length - VISIBLE_GROUPS}개)</button>
       )}
     </nav>
-    <main class="main">
+    <main class="main" id="main-content">
       <div id="dashboard-view">
-        <section class="card">
-          <div class="pred-header">
-            <h2 class="h3" id="pred-title">{nextDraw}회차 예측</h2>
+        <section class="status-banner" id="status-banner" aria-live="polite">
+          <div class="status-left" id="status-left">
+            <span class="status-round" id="status-round">{nextDraw}회차 추천 번호</span>
+            <span class="status-pill" id="status-pill">{ddayLabel}</span>
           </div>
-          <p class="body-1" id="pred-summary" style="margin:0 0 10px"></p>
+          <div class="status-prize" id="status-right"></div>
+        </section>
+
+        <section class="card" id="pred1-card">
+          <div class="pred-header">
+            <div class="pred-heading-group">
+              <div class="pred-title-row">
+                <h2 class="h3" id="pred-title">1안 · 추세 추종</h2>
+                <span class="strategy-tag">Hot</span>
+              </div>
+              <p class="pred-sub">최근 다빈도 번호 우대 · 40~45번대 1~2개 포함</p>
+            </div>
+            <button type="button" class="copy-btn" id="copy-pred1" aria-label="1안 추천 번호 5세트 복사">번호 복사</button>
+          </div>
+          <p class="pred-summary" id="pred-summary" aria-live="polite"></p>
           <ul class="pred-list" id="pred-list"></ul>
         </section>
 
         <section class="card" id="pred2-card" hidden>
-          <h2 class="h3" id="pred2-title">2안 예측</h2>
-          <p class="body-1" id="pred2-summary" style="margin:0 0 10px"></p>
+          <div class="pred-header">
+            <div class="pred-heading-group">
+              <div class="pred-title-row">
+                <h2 class="h3" id="pred2-title">2안 · 역추세 분산</h2>
+                <span class="strategy-tag">Cold</span>
+              </div>
+              <p class="pred-sub">최근 미출현 번호 우대 · 1~9번대 포함 · 40~45번대 제외</p>
+            </div>
+            <button type="button" class="copy-btn" id="copy-pred2" aria-label="2안 추천 번호 5세트 복사">번호 복사</button>
+          </div>
+          <p class="pred-summary" id="pred2-summary" aria-live="polite"></p>
           <ul class="pred-list" id="pred2-list"></ul>
         </section>
 
-        <section class="card" id="pred3-card" hidden>
-          <h2 class="h3" id="pred3-title">3안 예측</h2>
-          <p class="body-1" id="pred3-summary" style="margin:0 0 10px"></p>
-          <ul class="pred-list" id="pred3-list"></ul>
-        </section>
-
         <section class="card recent-card">
-          <h2 class="h3">최근 5회차 당첨결과</h2>
+          <h2 class="h3" style="margin-bottom:10px">최근 5회차 당첨결과</h2>
           <ul class="recent-list">
             {recentDraws.map((d) => {
               const amount = d.firstPrizeAmount;
               const amountLabel = amount != null ? `${amount.toLocaleString("ko-KR")}원` : "정보 없음";
+              const mainBalls = d.numbers.map((n) => numberBallHtml(n)).join("");
+              const bonusBall = numberBallHtml(d.bonusNo, `보너스 번호 ${d.bonusNo}`);
               return (
                 <li class="recent-row">
-                  <div class="recent-line">
+                  <div class="recent-meta">
                     <span class="recent-no table-numeric">{d.drwNo}회</span>
-                    <span class="recent-balls" set:html={d.numbers.map((n) => numberBallHtml(n)).join(" ")}></span>
-                  </div>
-                  <div class="recent-line">
                     <span class="recent-date table-numeric">{d.date}</span>
-                    <span class="recent-amount table-numeric">1등 {amountLabel}</span>
                   </div>
+                  <div class="recent-balls" role="group" aria-label={`${d.drwNo}회 당첨번호`}>
+                    <Fragment set:html={mainBalls} />
+                    <span class="bonus-sep" aria-hidden="true">+</span>
+                    <Fragment set:html={bonusBall} />
+                  </div>
+                  <span class="recent-amount table-numeric">1등 {amountLabel}</span>
                 </li>
               );
             })}
           </ul>
-          <p class="caption">{ddayLabel}</p>
         </section>
 
         <div class="dash-footer">
           <p class="footnote">본 예측은 통계적 근거가 없으며 오락 목적입니다. 로또는 완전 무작위 추첨입니다.</p>
-          <p class="footnote">마지막 갱신: {generatedAtLabel} (KST, GitHub Actions 자동 실행)</p>
+          <p class="footnote table-numeric">마지막 갱신: {generatedAtLabel} (KST)</p>
         </div>
       </div>
       <iframe id="viewer" title="선택한 회차 리포트" hidden></iframe>
     </main>
   </div>
-  <script define:vars={{ PREDICTIONS: allPredictions, DRAWS_BY_NO: drawsByNo, PRED_FILENAME: predFilename, BALL_CLASS_BY_NUMBER }}>
-    function ballHtml(n, hit) {
+
+  <script define:vars={{ PREDICTIONS: allPredictions, DRAWS_BY_NO: drawsByNo, PRED_FILENAME: predFilename, BALL_CLASS_BY_NUMBER, DDAY_LABEL: ddayLabel }}>
+    function ballHtml(n, state, customLabel) {
       const zone = BALL_CLASS_BY_NUMBER[n];
-      return `<span class="number-ball ${zone}${hit ? ' hit' : ''}">${n}</span>`;
+      const cls = state === 'hit' ? ' hit' : state === 'miss' ? ' miss' : '';
+      const label = customLabel
+        ? ` aria-label="${customLabel}"`
+        : state === 'hit'
+          ? ` aria-label="${n} 적중"`
+          : state === 'miss'
+            ? ` aria-label="${n} 미적중"`
+            : '';
+      return `<span class="number-ball ${zone}${cls}"${label}>${n}</span>`;
     }
+
     function computeHits(predictions, actualNumbers) {
       const actual = new Set(actualNumbers);
       return predictions.map(combo => combo.filter(n => actual.has(n)).length);
@@ -428,9 +869,21 @@ const VISIBLE_GROUPS = 10;
 
     const roundSelect = document.getElementById('round-select');
     const fileSelect = document.getElementById('file-select');
+    const statusLeft = document.getElementById('status-left');
+    const statusRight = document.getElementById('status-right');
+
     const predList = document.getElementById('pred-list');
     const predSummary = document.getElementById('pred-summary');
     const predTitle = document.getElementById('pred-title');
+    const copyPred1Btn = document.getElementById('copy-pred1');
+
+    const pred2Card = document.getElementById('pred2-card');
+    const pred2List = document.getElementById('pred2-list');
+    const pred2Summary = document.getElementById('pred2-summary');
+    const pred2Title = document.getElementById('pred2-title');
+    const copyPred2Btn = document.getElementById('copy-pred2');
+
+    let currentEntry = null;
 
     function filesForRound(round) {
       return PREDICTIONS.filter(p => p.next_draw === Number(round));
@@ -443,89 +896,134 @@ const VISIBLE_GROUPS = 10;
       ).join('');
     }
 
-    const pred2Card = document.getElementById('pred2-card');
-    const pred2List = document.getElementById('pred2-list');
-    const pred2Summary = document.getElementById('pred2-summary');
-    const pred2Title = document.getElementById('pred2-title');
-
-    const pred3Card = document.getElementById('pred3-card');
-    const pred3List = document.getElementById('pred3-list');
-    const pred3Summary = document.getElementById('pred3-summary');
-    const pred3Title = document.getElementById('pred3-title');
-
     function renderPredList(listEl, predictions, actualNumbers) {
       if (actualNumbers) {
         const hitSet = new Set(actualNumbers);
-        listEl.innerHTML = predictions.map((combo, i) => `
-          <li class="pred-row">
-            <span class="set-idx">${i + 1}</span>
-            <span class="set-nums">${combo.map(n => ballHtml(n, hitSet.has(n))).join(' ')}</span>
-          </li>
-        `).join('');
+        listEl.innerHTML = predictions.map((combo, i) => {
+          const hitCount = combo.filter(n => hitSet.has(n)).length;
+          return `
+            <li class="pred-row">
+              <div class="pred-row-left">
+                <span class="set-idx">${i + 1}</span>
+                <span class="set-nums">${combo.map(n => ballHtml(n, hitSet.has(n) ? 'hit' : 'miss')).join('')}</span>
+              </div>
+              <span class="row-hit-tag${hitCount === 0 ? ' dim' : ''}">${hitCount}개 적중</span>
+            </li>
+          `;
+        }).join('');
       } else {
         listEl.innerHTML = predictions.map((combo, i) => `
           <li class="pred-row">
-            <span class="set-idx">${i + 1}</span>
-            <span class="set-nums">${combo.map(n => ballHtml(n, false)).join(' ')}</span>
+            <div class="pred-row-left">
+              <span class="set-idx">${i + 1}</span>
+              <span class="set-nums">${combo.map(n => ballHtml(n, 'neutral')).join('')}</span>
+            </div>
           </li>
         `).join('');
+      }
+    }
+
+    function renderStatusBanner(round, drawInfo) {
+      if (drawInfo) {
+        const sorted = [...drawInfo.numbers].sort((a, b) => a - b);
+        const mainBalls = sorted.map(n => ballHtml(n, 'neutral')).join('');
+        const bonusBall = ballHtml(drawInfo.bonusNo, 'neutral', `보너스 번호 ${drawInfo.bonusNo}`);
+        const prizeText = drawInfo.firstPrizeAmount != null
+          ? `1등 <strong>${drawInfo.firstPrizeAmount.toLocaleString('ko-KR')}원</strong>`
+          : '';
+        statusLeft.innerHTML = `
+          <span class="status-round">${round}회차 당첨번호</span>
+          <span class="status-balls" role="group" aria-label="${round}회차 당첨번호">
+            ${mainBalls}<span class="bonus-sep" aria-hidden="true">+</span>${bonusBall}
+          </span>
+        `;
+        statusRight.innerHTML = prizeText;
+      } else {
+        statusLeft.innerHTML = `
+          <span class="status-round">${round}회차 추천 번호</span>
+          <span class="status-pill">${DDAY_LABEL || '추첨 예정'}</span>
+        `;
+        statusRight.textContent = '추첨 후 적중 결과가 자동 집계됩니다';
       }
     }
 
     function renderPrediction(round, filename) {
       const entry = PREDICTIONS.find(p => p.next_draw === Number(round) && p.file === filename);
       if (!entry) return;
-      predTitle.textContent = `${entry.next_draw}회차 예측 (1안)`;
+      currentEntry = entry;
 
-      const actualNumbers = DRAWS_BY_NO[entry.next_draw];
+      const drawInfo = DRAWS_BY_NO[entry.next_draw];
+      const actualNumbers = drawInfo ? drawInfo.numbers : null;
+
+      renderStatusBanner(entry.next_draw, drawInfo);
+
+      predTitle.textContent = `1안 · 추세 추종`;
       if (actualNumbers) {
         const hits = computeHits(entry.predictions, actualNumbers);
         const best = Math.max(...hits);
-        const badges = hits.map(h => `<span class="accuracy-badge${h === 0 ? ' dim' : ''}">${h}개</span>`).join(' ');
-        predSummary.innerHTML = `적중 ${badges} · 최고 ${best}개`;
+        predSummary.innerHTML = `최고 <strong>${best}개</strong> 적중 · 평균 ${(hits.reduce((a, b) => a + b, 0) / hits.length).toFixed(1)}개`;
       } else {
-        predSummary.textContent = '아직 추첨 전입니다 — 결과 발표 후 적중 이력이 집계됩니다.';
+        predSummary.textContent = '';
       }
       renderPredList(predList, entry.predictions, actualNumbers);
 
       if (entry.option2) {
         pred2Card.hidden = false;
-        pred2Title.textContent = `${entry.next_draw}회차 예측 (2안)`;
+        pred2Title.textContent = `2안 · 역추세 분산`;
         if (actualNumbers) {
           const hits2 = computeHits(entry.option2, actualNumbers);
           const best2 = Math.max(...hits2);
-          const badges2 = hits2.map(h => `<span class="accuracy-badge${h === 0 ? ' dim' : ''}">${h}개</span>`).join(' ');
-          pred2Summary.innerHTML = `적중 ${badges2} · 최고 ${best2}개`;
+          pred2Summary.innerHTML = `최고 <strong>${best2}개</strong> 적중 · 평균 ${(hits2.reduce((a, b) => a + b, 0) / hits2.length).toFixed(1)}개`;
         } else {
-          pred2Summary.textContent = '아직 추첨 전입니다 — 결과 발표 후 적중 이력이 집계됩니다.';
+          pred2Summary.textContent = '';
         }
         renderPredList(pred2List, entry.option2, actualNumbers);
       } else {
         pred2Card.hidden = true;
       }
+    }
 
-      if (entry.option3) {
-        pred3Card.hidden = false;
-        pred3Title.textContent = `${entry.next_draw}회차 예측 (3안)`;
-        if (actualNumbers) {
-          const hits3 = computeHits(entry.option3, actualNumbers);
-          const best3 = Math.max(...hits3);
-          const badges3 = hits3.map(h => `<span class="accuracy-badge${h === 0 ? ' dim' : ''}">${h}개</span>`).join(' ');
-          pred3Summary.innerHTML = `적중 ${badges3} · 최고 ${best3}개`;
-        } else {
-          pred3Summary.textContent = '아직 추첨 전입니다 — 결과 발표 후 적중 이력이 집계됩니다.';
-        }
-        renderPredList(pred3List, entry.option3, actualNumbers);
-      } else {
-        pred3Card.hidden = true;
-      }
+    function bindCopyButton(btn, getSets, labelPrefix) {
+      let timer = null;
+      btn.addEventListener('click', async () => {
+        const sets = getSets();
+        if (!sets || !sets.length) return;
+        const text = sets.map((c, idx) => `${idx + 1}. ${c.join(', ')}`).join('\n');
+        try {
+          await navigator.clipboard.writeText(`[${currentEntry.next_draw}회차 ${labelPrefix}]\n${text}`);
+          btn.textContent = '복사됨';
+          btn.classList.add('copied');
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            btn.textContent = '번호 복사';
+            btn.classList.remove('copied');
+          }, 1500);
+        } catch (e) {}
+      });
+    }
+
+    bindCopyButton(copyPred1Btn, () => currentEntry?.predictions, '1안 추세 추종');
+    bindCopyButton(copyPred2Btn, () => currentEntry?.option2, '2안 역추세 분산');
+
+    const dashboardView = document.getElementById('dashboard-view');
+    const viewer = document.getElementById('viewer');
+    const homeLink = document.getElementById('home-link');
+    const navLinks = [homeLink, ...document.querySelectorAll('.draw-body a')];
+
+    function showDashboard() {
+      viewer.hidden = true;
+      dashboardView.hidden = false;
+      navLinks.forEach(el => el.classList.remove('active'));
+      homeLink.classList.add('active');
     }
 
     roundSelect.addEventListener('change', () => {
+      showDashboard();
       renderFileOptions(roundSelect.value);
       renderPrediction(roundSelect.value, fileSelect.value);
     });
     fileSelect.addEventListener('change', () => {
+      showDashboard();
       renderPrediction(roundSelect.value, fileSelect.value);
     });
 
@@ -533,16 +1031,11 @@ const VISIBLE_GROUPS = 10;
     fileSelect.value = PRED_FILENAME;
     renderPrediction(roundSelect.value, fileSelect.value);
 
-    const dashboardView = document.getElementById('dashboard-view');
-    const viewer = document.getElementById('viewer');
-
-    const homeLink = document.getElementById('home-link');
-    const navLinks = [homeLink, ...document.querySelectorAll('.draw-body a')];
-
     const sidebar = document.getElementById('sidebar');
     const sidebarBackdrop = document.getElementById('sidebar-backdrop');
     const menuBtn = document.getElementById('menu-btn');
     const themeBtn = document.getElementById('theme-btn');
+    const metaTheme = document.getElementById('meta-theme-color');
 
     function currentTheme() {
       return document.documentElement.dataset.theme
@@ -555,7 +1048,9 @@ const VISIBLE_GROUPS = 10;
       } catch (e) {}
     }
     function syncThemeButton() {
-      themeBtn.setAttribute('aria-label', currentTheme() === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환');
+      const isDark = currentTheme() === 'dark';
+      themeBtn.setAttribute('aria-label', isDark ? '라이트 모드로 전환' : '다크 모드로 전환');
+      if (metaTheme) metaTheme.setAttribute('content', isDark ? '#16171a' : '#f7f8fa');
     }
     syncThemeButton();
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeButton);
@@ -568,7 +1063,6 @@ const VISIBLE_GROUPS = 10;
     });
     viewer.addEventListener('load', syncIframeTheme);
 
-    // 모바일에서 닫힌 드로어는 화면 밖에 있으므로 Tab 포커스와 스크린리더 탐색에서 제외한다
     const mobileMq = window.matchMedia('(max-width: 768px)');
     function syncSidebarInert() {
       sidebar.inert = mobileMq.matches && !sidebar.classList.contains('is-open');
@@ -600,6 +1094,7 @@ const VISIBLE_GROUPS = 10;
 
     document.querySelectorAll('.draw-body a').forEach(a => {
       a.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         e.preventDefault();
         viewer.src = a.dataset.src;
         viewer.hidden = false;
@@ -614,10 +1109,10 @@ const VISIBLE_GROUPS = 10;
       btn.addEventListener('click', () => {
         const open = btn.getAttribute('aria-expanded') === 'true';
         btn.setAttribute('aria-expanded', open ? 'false' : 'true');
-        const body = btn.nextElementSibling;
-        body.setAttribute('data-open', open ? 'false' : 'true');
+        const bodyWrap = btn.nextElementSibling;
+        bodyWrap.setAttribute('data-open', open ? 'false' : 'true');
         if (!open) {
-          const firstLink = body.querySelector('a');
+          const firstLink = bodyWrap.querySelector('a');
           if (firstLink) firstLink.click();
         }
       });
@@ -634,11 +1129,9 @@ const VISIBLE_GROUPS = 10;
     }
 
     homeLink.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
-      viewer.hidden = true;
-      dashboardView.hidden = false;
-      navLinks.forEach(el => el.classList.remove('active'));
-      homeLink.classList.add('active');
+      showDashboard();
       closeSidebar();
     });
   </script>

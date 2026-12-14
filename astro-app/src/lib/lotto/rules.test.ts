@@ -32,8 +32,8 @@ describe("loadRules", () => {
     expect(rules2.pattern_filters.zones).toContainEqual({ range: [40, 45], min: 0, max: 0 });
   });
 
-  it("applies recent_max to all of RULES.md, RULES_2.md and RULES_3.md", () => {
-    for (const file of ["RULES.md", "RULES_2.md", "RULES_3.md"]) {
+  it("applies recent_max to both RULES.md and RULES_2.md", () => {
+    for (const file of ["RULES.md", "RULES_2.md"]) {
       const rules = loadRules(path.resolve(path.dirname(RULES_PATH), file));
       expect(rules.pattern_filters.recent_limit, file).toEqual({ window: 5, max: 3 });
     }

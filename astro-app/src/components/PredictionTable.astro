@@ -1,21 +1,16 @@
 ---
-// Ports renderPredTable() from scripts/report_template.html.
-//
-// Option A: the original function only computes derived values (sum, odd
-// count, max consecutive run, zone distribution) from a static `predictions`
-// array and imperatively builds <tr> markup once. Since predictions are known
-// at build time and never change afterward, there is no interactive reason to
-// keep this as client-side JS — Astro renders the same table directly from
-// props with zero shipped JS.
-//
-// `winning`(추첨이 끝난 회차의 당첨번호 6개)을 주면 표에 결과를 얹는다:
-// 맞힌 번호 강조, 적중 열, 맨 위 "당첨" 행, 맨 아래 "평균" 행. 안 주면 예전과 같은 표다.
-import { odd, maxConsecutive, zoneCount, officialColor, ZONE_RANGES } from "./chartMath";
+import { odd, maxConsecutive, zoneCount, ZONE_RANGES } from "./chartMath";
+import { ballZoneIndex } from "../lib/lotto/ballZone";
 import { countHits, averageMetric } from "../lib/lotto/winning";
 
 interface Props {
   predictions: number[][];
   winning?: number[];
+}
+
+const BALL_CLASSES = ["ball-yellow", "ball-blue", "ball-red", "ball-grey", "ball-green"];
+function ballZoneClass(n: number): string {
+  return BALL_CLASSES[ballZoneIndex(n)];
 }
 
 const { predictions, winning } = Astro.props;
@@ -52,12 +47,13 @@ const avgRow = winning
   <table class="screen-table">
     <thead>
       <tr>
-        <th>세트</th><th>번호</th>
-        {winning && <th style="text-align:right">적중</th>}
-        <th style="text-align:right">합계</th>
-        <th style="text-align:right">홀수</th>
-        <th style="text-align:right">최대연속</th>
-        <th style="text-align:right">구간분포</th>
+        <th scope="col">세트</th>
+        <th scope="col">번호</th>
+        {winning && <th scope="col" style="text-align:right">적중</th>}
+        <th scope="col" style="text-align:right">합계</th>
+        <th scope="col" style="text-align:right">홀수</th>
+        <th scope="col" style="text-align:right">최대연속</th>
+        <th scope="col" style="text-align:right">구간분포</th>
       </tr>
     </thead>
     <tbody>
@@ -67,7 +63,7 @@ const avgRow = winning
           <td>
             <div class="combo-numbers">
               {winRow.combo.map((n) => (
-                <span class="ball" style={`background:${officialColor(n)}`}>{n}</span>
+                <span class={`ball ${ballZoneClass(n)}`}>{n}</span>
               ))}
             </div>
           </td>
@@ -80,13 +76,12 @@ const avgRow = winning
       )}
       {rows.map((row, i) => (
         <tr>
-          <td>{i + 1}</td>
+          <td class="num-left">{i + 1}</td>
           <td>
             <div class="combo-numbers">
               {row.combo.map((n) => (
                 <span
-                  class={winSet ? `ball ${winSet.has(n) ? "hit" : "dim"}` : "ball"}
-                  style={`background:${officialColor(n)}`}
+                  class={winSet ? `ball ${ballZoneClass(n)} ${winSet.has(n) ? "hit" : "dim"}` : `ball ${ballZoneClass(n)}`}
                   aria-label={winSet ? `${n} ${winSet.has(n) ? "적중" : "미적중"}` : undefined}
                 >{n}</span>
               ))}

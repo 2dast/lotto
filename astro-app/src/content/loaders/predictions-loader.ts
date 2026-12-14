@@ -22,7 +22,6 @@ export interface PredictionSet {
   draws_hash?: string;
   option1: PredictionOption;
   option2: PredictionOption | null;
-  option3?: PredictionOption | null;
 }
 
 export function generateOption(
@@ -53,7 +52,6 @@ export function generateOption(
 export interface GenerateAndSaveOptions {
   rulesPath: string;
   rules2Path: string;
-  rules3Path?: string;
   outputDir: string;
   // 후보 조합 수. 비우면 운영 기본값(20,000). 테스트에서 줄여 쓴다.
   candidateCount?: number;
@@ -62,7 +60,7 @@ export interface GenerateAndSaveOptions {
 }
 
 export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSaveOptions): PredictionSet {
-  const { rulesPath, rules2Path, rules3Path, outputDir, candidateCount, force = false } = options;
+  const { rulesPath, rules2Path, outputDir, candidateCount, force = false } = options;
 
   const lastDrwNo = draws.reduce((max, d) => Math.max(max, d.drwNo), 0);
   const nextDraw = lastDrwNo + 1;
@@ -81,7 +79,6 @@ export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSa
     throw new Error(`${rulesPath} 파일이 없습니다`);
   }
   const option2 = generateOption(rules2Path, draws, 2, candidateCount);
-  const option3 = rules3Path ? generateOption(rules3Path, draws, 3, candidateCount) : null;
 
   const now = new Date();
   const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
@@ -101,7 +98,6 @@ export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSa
     draws_hash: hashDraws(draws),
     option1,
     option2,
-    option3,
   };
 
   const roundDir = path.join(outputDir, `round_${nextDraw}`);
@@ -123,8 +119,11 @@ function normalizeLegacyShape(raw: unknown): PredictionSet {
       generated_at: obj.generated_at as string,
       option1: { predictions: obj.predictions as number[][] },
       option2: null,
-      option3: null,
     };
+  }
+  if (obj && "option3" in obj) {
+    const { option3: _removed, ...rest } = obj;
+    return rest as unknown as PredictionSet;
   }
   return raw as PredictionSet;
 }

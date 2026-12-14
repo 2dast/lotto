@@ -1,11 +1,7 @@
 ---
-// 리포트 상세 페이지. scripts/report_template.html + generate_report.py를 이식한다.
-// 이 페이지는 index.astro/reports/index.astro의 iframe에 임베드되는 leaf 콘텐츠 페이지라
-// 대시보드의 오프캔버스 사이드바 레이아웃은 필요 없다 (report_template.html 자체가
-// nav 없는 단일 시트 문서였다).
 import { getCollection } from "astro:content";
 import PredictionTable from "../../../components/PredictionTable.astro";
-import { officialColor } from "../../../components/chartMath";
+import { ballZoneIndex } from "../../../lib/lotto/ballZone";
 import { evaluateConditions, metricValue } from "../../../lib/lotto/winning";
 
 export async function getStaticPaths() {
@@ -19,12 +15,17 @@ export async function getStaticPaths() {
   }));
 }
 
+const BALL_CLASSES = ["ball-yellow", "ball-blue", "ball-red", "ball-grey", "ball-green"];
+function ballZoneClass(n: number): string {
+  return BALL_CLASSES[ballZoneIndex(n)];
+}
+
 const { entry } = Astro.props;
-const { based_on_drwNo, generated_at, option1, option2, option3 } = entry.data;
+const { based_on_drwNo, generated_at, option1, option2 } = entry.data;
 const nextRound = based_on_drwNo + 1;
 
-const dateMatch = generated_at.match(/^(\d{4})-(\d{2})-(\d{2})/);
-const dateLabel = dateMatch ? `${dateMatch[1]}.${dateMatch[2]}.${dateMatch[3]}` : generated_at;
+const dtMatch = generated_at.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+const dateLabel = dtMatch ? `${dtMatch[1]}-${dtMatch[2]}-${dtMatch[3]} ${dtMatch[4]}:${dtMatch[5]}` : generated_at;
 
 interface Condition {
   label: string;
@@ -40,7 +41,7 @@ const CONDITIONS_OPTION1: Condition[] = [
   { label: "10-19구간 개수", allowedMin: 0, allowedMax: 3 },
   { label: "20-29구간 개수", allowedMin: 0, allowedMax: 3 },
   { label: "30-39구간 개수", allowedMin: 0, allowedMax: 3 },
-  { label: "40-45구간 개수", allowedMin: 0, allowedMax: 2 },
+  { label: "40-45구간 개수", allowedMin: 1, allowedMax: 2 },
 ];
 
 const CONDITIONS_OPTION2: Condition[] = [
@@ -54,20 +55,10 @@ const CONDITIONS_OPTION2: Condition[] = [
   { label: "40-45구간 개수", allowedMin: 0, allowedMax: 0 },
 ];
 
-const CONDITIONS_OPTION3: Condition[] = [
-  { label: "합계", allowedMin: 88, allowedMax: 189 },
-  { label: "홀수 개수", allowedMin: 1, allowedMax: 5 },
-  { label: "최대 연속", allowedMin: 1, allowedMax: 2 },
-  { label: "1-31 구간 개수", allowedMin: 0, allowedMax: 4 },
-  { label: "32-45 구간 개수", allowedMin: 2, allowedMax: 6 },
-];
-
-// 조건 비교 표: 안별 허용 범위(min~max). 해당 안에서 쓰지 않는 조건은 "—"로 표시한다.
-const OPTION_CONDITIONS = [CONDITIONS_OPTION1, CONDITIONS_OPTION2, CONDITIONS_OPTION3];
+const OPTION_CONDITIONS = [CONDITIONS_OPTION1, CONDITIONS_OPTION2];
 const COMPARISON_LABELS = [
   "합계", "홀수 개수", "최대 연속",
   "1-9구간 개수", "10-19구간 개수", "20-29구간 개수", "30-39구간 개수", "40-45구간 개수",
-  "1-31 구간 개수", "32-45 구간 개수",
 ];
 function allowedText(conditions: Condition[], label: string): string {
   const c = conditions.find((x) => x.label === label);
@@ -79,15 +70,18 @@ const comparisonRows = COMPARISON_LABELS.map((label) => ({
 }));
 
 const recommendedSets = [
-  { name: "1안", desc: "과거 당첨 데이터의 5~95 백분위 조건과 빈도 상위 번호 우대를 적용한 기본 세트.",
-    predictions: option1.predictions },
-  { name: "2안", desc: "1안과 상관관계를 낮추기 위해 40-45구간 배제·1-9구간 강제·콜드넘버 우대 조건을 적용한 세트.",
-    predictions: option2?.predictions ?? null },
-  { name: "3안", desc: "생일 번호(1~31) 쏠림을 줄이고 연속 번호를 피하는 조건을 적용한 세트.",
-    predictions: option3?.predictions ?? null },
+  {
+    name: "1안 · 추세 추종",
+    desc: "최근 다빈도 번호 우대 및 40~45번대 1~2개 포함 조건을 적용한 기본 세트",
+    predictions: option1.predictions,
+  },
+  {
+    name: "2안 · 역추세 분산",
+    desc: "1안과 겹침을 줄이기 위해 최근 미출현 번호 우대 · 1~9번대 포함 · 40~45번대 제외 조건을 적용한 세트",
+    predictions: option2?.predictions ?? null,
+  },
 ];
 
-// 당첨 결과: 해당 회차가 이미 추첨돼 draws에 있을 때만 Ⅰ·Ⅱ 표에 얹는다.
 const drawEntries = await getCollection("draws");
 const draw = drawEntries.find((e) => e.data.drwNo === nextRound)?.data ?? null;
 
@@ -107,6 +101,8 @@ function verdict(optionIndex: number, label: string): "통과" | "미달" | null
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#f7f8fa" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <title>{nextRound}회차 추천 세트 비교</title>
 <script is:inline>
 (function () {
@@ -116,167 +112,187 @@ function verdict(optionIndex: number, label: string): "통과" | "미달" | null
   } catch (e) {}
 })();
 </script>
-<link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
 <style is:global>
-/* is:global: PredictionTable (T10) renders markup that Astro's
-   default scoped styles cannot reach (scoping only applies within the .astro file that
-   declares the <style> block, not to child-component output). This page's styles are only
-   loaded on this route, so making the whole block global doesn't leak into other pages. */
-.viz-root{
+:root {
   color-scheme: light;
-  --bg:            #f4f3ee;
-  --paper:         #fffefb;
-  --border:        #d8d6c8;
-  --rule:          #1c1c1c;
-  --text-primary:  #1c1c1c;
-  --text-secondary:#4d4c45;
-  --text-muted:    #8a8878;
-  --navy:          #1f3a5f;
+  --blue-500: oklch(0.624 0.176 254);
+  --blue-50:  oklch(0.965 0.020 250);
+  --grey-900: oklch(0.234 0.030 254);
+  --grey-700: oklch(0.452 0.028 253);
+  --grey-400: oklch(0.752 0.016 251);
+  --grey-200: oklch(0.913 0.008 247);
+  --grey-100: oklch(0.957 0.005 247);
+  --grey-50:  oklch(0.978 0.003 247);
+  --white:    oklch(1.000 0.000 0);
+  --surface-canvas: var(--grey-50);
+  --ball-yellow: oklch(0.853 0.156 86);
+  --ball-blue:   oklch(0.624 0.176 254);
+  --ball-red:    oklch(0.628 0.218 22);
+  --ball-grey:   oklch(0.555 0.022 253);
+  --ball-green:  oklch(0.493 0.143 154);
+  --text-primary: var(--grey-900);
+  --text-secondary: var(--grey-700);
+  --text-muted: oklch(0.155 0.060 261 / 0.58);
+  --border: var(--grey-200);
+  --shadow-1: 0 1px 2px oklch(0.155 0.060 261 / 0.06), 0 1px 1px oklch(0.155 0.060 261 / 0.04);
 }
-/* 다크 토큰: 사용자가 data-theme="dark"를 골랐거나, 테마를 고르지 않았고 OS가 다크일 때 적용한다.
-   data-theme="light"이면 OS 설정과 무관하게 라이트 토큰을 쓴다. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .viz-root{
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg:            #16171a;
-    --paper:         #1d1e21;
-    --border:        #35363a;
-    --rule:          #e8e7e2;
-    --text-primary:  #ecebe6;
-    --text-secondary:#b7b6ac;
-    --text-muted:    #85847a;
-    --navy:          #6f8fb8;
+    --blue-500: #6f8fb8;
+    --blue-50:  #24344a;
+    --grey-900: #ecebe6;
+    --grey-700: #b7b6ac;
+    --grey-400: #85847a;
+    --grey-200: #35363a;
+    --grey-100: #232428;
+    --grey-50:  #1d1e21;
+    --white:    #1d1e21;
+    --surface-canvas: #16171a;
+    --text-primary: #ecebe6;
+    --text-secondary: #b7b6ac;
+    --text-muted: rgba(236, 235, 230, 0.58);
+    --border: #35363a;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30), 0 1px 1px rgba(0, 0, 0, 0.20);
   }
 }
-:root[data-theme="dark"] .viz-root{
+:root[data-theme="dark"] {
   color-scheme: dark;
-  --bg:            #16171a;
-  --paper:         #1d1e21;
-  --border:        #35363a;
-  --rule:          #e8e7e2;
-  --text-primary:  #ecebe6;
-  --text-secondary:#b7b6ac;
-  --text-muted:    #85847a;
-  --navy:          #6f8fb8;
+  --blue-500: #6f8fb8;
+  --blue-50:  #24344a;
+  --grey-900: #ecebe6;
+  --grey-700: #b7b6ac;
+  --grey-400: #85847a;
+  --grey-200: #35363a;
+  --grey-100: #232428;
+  --grey-50:  #1d1e21;
+  --white:    #1d1e21;
+  --surface-canvas: #16171a;
+  --text-primary: #ecebe6;
+  --text-secondary: #b7b6ac;
+  --text-muted: rgba(236, 235, 230, 0.58);
+  --border: #35363a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30), 0 1px 1px rgba(0, 0, 0, 0.20);
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: #f4f3ee; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) body { background: #16171a; }
-}
-:root[data-theme="dark"] body { background: #16171a; }
-.viz-root {
-  background: var(--bg);
-  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, "Helvetica Neue", Arial, sans-serif;
+body {
+  margin: 0;
+  background: var(--surface-canvas);
   color: var(--text-primary);
-  max-width: 860px;
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.viz-root {
+  max-width: 920px;
   margin: 0 auto;
-  padding: 32px 20px 60px;
-  font-size: 13px;
+  padding: 24px 20px 48px;
+  font-size: 13.5px;
   line-height: 1.6;
 }
 .sheet {
-  background: var(--paper);
+  background: var(--white);
   border: 1px solid var(--border);
-  padding: 28px 36px 20px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-1);
+  padding: 28px 32px 24px;
 }
 @media (max-width: 560px) {
-  .viz-root { padding: 20px 12px 40px; }
-  .sheet { padding: 20px 16px 16px; }
+  .viz-root { padding: 14px 12px 32px; }
+  .sheet { padding: 18px 16px 18px; border-radius: 14px; }
   .sheet .combo-numbers { flex-wrap: nowrap; }
 }
 
-.masthead {
+.report-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  border-bottom: 3px double var(--rule);
-  padding-bottom: 8px;
-  margin-bottom: 14px;
-}
-.firm {
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0.02em;
-}
-.firm span { color: var(--navy); }
-.doc-meta {
-  text-align: right;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.kicker {
-  font-size: 11px;
-  color: var(--navy);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  margin-bottom: 6px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 16px;
+  margin-bottom: 20px;
 }
 h1 {
   font-weight: 700;
-  font-size: 24px;
-  letter-spacing: -0.01em;
-  margin: 0 0 8px;
+  font-size: 22px;
+  letter-spacing: -0.015em;
+  margin: 0 0 4px;
   text-wrap: balance;
 }
 .subtitle {
   color: var(--text-secondary);
   font-size: 13px;
-  margin: 0 0 16px;
-  max-width: 68ch;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
+.doc-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .table-scroll { overflow-x: auto; }
-section { margin-bottom: 30px; }
-.option-block { margin-top: 18px; }
-h2, h3 {
-  font-size: 14px;
+section { margin-bottom: 28px; }
+.option-block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.option-block:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+h2 {
+  font-size: 16px;
   font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 3px;
-  padding-bottom: 6px;
-  border-bottom: 1.5px solid var(--rule);
+  margin: 0 0 4px;
   display: flex;
   align-items: baseline;
   gap: 6px;
+  text-wrap: balance;
 }
-h2 .roman, h3 .roman { color: var(--navy); font-size: 13px; }
+h2 .roman { color: var(--blue-500); font-size: 14px; }
+h3 {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 4px;
+  text-wrap: balance;
+}
 .section-desc {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-secondary);
-  margin: 6px 0 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
+  margin: 0 0 12px;
 }
 .chart-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
-  margin: 10px 0 0;
-  max-width: 68ch;
+  margin: 6px 0 10px;
+  max-width: 72ch;
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 12.5px;
 }
-thead tr { border-bottom: 1px solid var(--rule); }
-tbody tr:last-child th, tbody tr:last-child td { border-bottom: 1.5px solid var(--rule); }
+thead tr { border-bottom: 1.5px solid var(--border); background: var(--grey-50); }
 th, td {
   text-align: left;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
 th {
-  color: var(--text-muted);
-  font-weight: 700;
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 11.5px;
   white-space: nowrap;
 }
-td.num { font-variant-numeric: tabular-nums; text-align: right; color: var(--text-primary); }
+td.num, td.num-left { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+td.num { text-align: right; }
 
 .combo-numbers { display: flex; flex-wrap: wrap; gap: 5px; }
 .ball {
@@ -289,70 +305,100 @@ td.num { font-variant-numeric: tabular-nums; text-align: right; color: var(--tex
   font-weight: 700;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: #fff;
+  color: #ffffff;
+  flex: none;
 }
+.ball.ball-yellow { background: var(--ball-yellow); color: #1c1c1c; }
+.ball.ball-blue   { background: var(--ball-blue); }
+.ball.ball-red    { background: var(--ball-red); }
+.ball.ball-grey   { background: var(--ball-grey); }
+.ball.ball-green  { background: var(--ball-green); }
 
 .win-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 10px 0;
+  gap: 10px 16px;
+  padding: 12px 16px;
   margin-bottom: 24px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  background: var(--grey-50);
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 .sheet .win-summary .combo-numbers { flex-wrap: wrap; align-items: center; }
 .win-summary .bonus-group { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.win-summary .win-label { font-size: 11px; font-weight: 700; color: var(--navy); margin-right: 4px; }
-.win-pending { font-size: 12px; color: var(--text-muted); margin: 0 0 24px; max-width: 68ch; }
-.win-row td { background: var(--bg); font-weight: 700; }
+.win-summary .win-label { font-size: 12.5px; font-weight: 700; color: var(--text-primary); margin-right: 4px; }
+.win-pending {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin: 0 0 24px;
+  padding: 10px 14px;
+  background: var(--grey-50);
+  border-radius: 10px;
+}
+.win-row td { background: var(--blue-50); font-weight: 700; }
 .avg-row td { color: var(--text-muted); }
 .win-row td:first-child, .avg-row td:first-child { white-space: nowrap; }
-.win-summary .plus, .win-summary .bonus-label { color: var(--text-muted); font-size: 11px; }
-.win-summary .prize { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.win-summary .plus, .win-summary .bonus-label { color: var(--text-muted); font-size: 11.5px; }
+.win-summary .prize { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
 .win-summary .prize b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.ball.hit { outline: 2px solid var(--text-primary); outline-offset: 2px; }
-.ball.dim { opacity: 0.3; }
-td .pass { color: var(--navy); font-weight: 700; white-space: nowrap; }
-td .fail { color: var(--text-muted); white-space: nowrap; }
-td .range { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.ball.hit { box-shadow: 0 0 0 2px var(--white), 0 0 0 4px var(--text-primary); }
+.ball.dim { opacity: 0.34; }
+td .pass {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--blue-50);
+  color: var(--blue-500);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+td .fail {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--grey-100);
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+td .range { color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
 
 .disclaimer {
   color: var(--text-muted);
-  font-size: 10.5px;
-  border-top: 3px double var(--rule);
+  font-size: 11.5px;
+  border-top: 1px solid var(--border);
   padding-top: 14px;
   margin-top: 8px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
-.disclaimer p { margin: 0 0 6px; }
+.disclaimer p { margin: 0; }
 </style>
 </head>
 <body>
 <div class="viz-root">
 <div class="sheet">
 
-  <div class="masthead">
-    <div class="firm">2dast <span>Data Research</span></div>
-    <div class="doc-meta">Report No. LOT-2026-01 &nbsp;·&nbsp; <span>{dateLabel}</span></div>
-  </div>
-
-  <div class="kicker">DATA ANALYSIS &nbsp;/&nbsp; 추천 세트 비교</div>
-  <h1>추천 세트 비교</h1>
-  <p class="subtitle"><span>{nextRound}</span>회차 예측 · 기준 데이터 <span>{based_on_drwNo}</span>회차</p>
+  <header class="report-header">
+    <div>
+      <h1>{nextRound}회차 추천 세트 비교</h1>
+      <p class="subtitle">기준 데이터 {based_on_drwNo}회차 · 1안(추세) vs 2안(역추세)</p>
+    </div>
+    <div class="doc-meta">생성 시각 {dateLabel}</div>
+  </header>
 
   {draw && winning ? (
     <div class="win-summary">
       <div class="combo-numbers" role="group" aria-label={`${nextRound}회차 당첨번호`}>
         <span class="win-label">{nextRound}회차 당첨번호</span>
         {winning.map((n) => (
-          <span class="ball" style={`background:${officialColor(n)}`}>{n}</span>
+          <span class={`ball ${ballZoneClass(n)}`}>{n}</span>
         ))}
         <span class="bonus-group">
           <span class="plus" aria-hidden="true">+</span>
-          <span class="ball" style={`background:${officialColor(draw.bonusNo)}`} aria-label={`보너스 번호 ${draw.bonusNo}`}>{draw.bonusNo}</span>
+          <span class={`ball ${ballZoneClass(draw.bonusNo)}`} aria-label={`보너스 번호 ${draw.bonusNo}`}>{draw.bonusNo}</span>
           <span class="bonus-label">보너스</span>
         </span>
       </div>
@@ -364,10 +410,17 @@ td .range { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 
   <section>
     <h2><span class="roman">Ⅰ.</span> 조건 비교</h2>
-    <p class="section-desc">{winning ? "안별로 적용한 조건의 허용 범위와, 실제 당첨번호가 그 범위를 통과했는지 여부" : "안별로 적용한 조건의 허용 범위"}</p>
+    <p class="section-desc">{winning ? "안별 허용 범위와 실제 당첨번호의 조건 통과 여부" : "안별로 적용한 조건의 허용 범위"}</p>
     <div class="table-scroll">
       <table>
-        <thead><tr><th scope="col">조건</th>{winning && <th scope="col" style="text-align:right">당첨번호</th>}<th scope="col" style="text-align:right">1안</th><th scope="col" style="text-align:right">2안</th><th scope="col" style="text-align:right">3안</th></tr></thead>
+        <thead>
+          <tr>
+            <th scope="col">조건</th>
+            {winning && <th scope="col" style="text-align:right">당첨번호</th>}
+            <th scope="col" style="text-align:right">1안 (추세)</th>
+            <th scope="col" style="text-align:right">2안 (역추세)</th>
+          </tr>
+        </thead>
         <tbody>
           {comparisonRows.map((row) => (
             <tr>
@@ -389,11 +442,16 @@ td .range { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
             </tr>
           ))}
           <tr>
-            <th scope="row">번호 선택</th>
+            <th scope="row">최근 5회차 번호</th>
             {winning && <td class="num">—</td>}
-            <td class="num">빈도 상위 우대</td>
-            <td class="num">콜드넘버 우대</td>
-            <td class="num">빈도 미반영(균등)</td>
+            <td class="num">최대 3개</td>
+            <td class="num">최대 3개</td>
+          </tr>
+          <tr>
+            <th scope="row">번호 가중치</th>
+            {winning && <td class="num">—</td>}
+            <td class="num">최근 다빈도 우대 (Hot)</td>
+            <td class="num">최근 미출현 우대 (Cold)</td>
           </tr>
           {winPassCounts && (
             <tr>
@@ -405,12 +463,12 @@ td .range { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
         </tbody>
       </table>
     </div>
-    <p class="chart-note">※ 값은 허용 범위(최소~최대)이고, "—"는 그 안에서 쓰지 않는 조건이다.{winning ? " 통과/미달은 당첨번호의 값이 그 범위 안인지 본 결과다." : ""}</p>
+    <p class="chart-note">※ 값은 허용 범위(최소~최대)이며,{winning ? " 통과/미달은 실제 당첨번호가 해당 범위 안에 들어왔는지 나타냅니다." : " 두 안 모두 동일한 기본 합계·홀짝 범위 위에서 구간과 빈도 방향만 반대로 설계되었습니다."}</p>
   </section>
 
   <section>
     <h2><span class="roman">Ⅱ.</span> 추천 세트</h2>
-    <p class="section-desc">{winning ? "안별 추천 세트와 핵심 수치. 당첨번호와 겹친 번호는 테두리로 표시하고 나머지는 흐리게 표시한다." : "안별 추천 세트와 핵심 수치"}</p>
+    <p class="section-desc">{winning ? "안별 추천 5세트와 핵심 수치 — 적중한 공은 이중 테두리로 강조하고 미적중 공은 흐리게 표시합니다." : "안별 추천 5세트와 핵심 수치"}</p>
     {recommendedSets.map((set) => (
       <div class="option-block">
         <h3>{set.name}</h3>
@@ -422,13 +480,11 @@ td .range { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
         )}
       </div>
     ))}
-    <p class="chart-note">※ 구간분포는 1-9·10-19·20-29·30-39·40-45 순서로 각 구간에 포함된 번호 개수다.</p>
+    <p class="chart-note" style="margin-top:14px">※ 구간분포는 1-9 · 10-19 · 20-29 · 30-39 · 40-45 순서로 각 구간에 포함된 번호 개수입니다.</p>
   </section>
 
   <div class="disclaimer">
-    <p><b>Disclaimer.</b> 본 자료는 로또 6/45 과거 당첨 데이터의 통계적 분포를 정리한 참고자료로, 향후 당첨 확률을 예측하거나 보장하지 않는다.
-    로또는 매 회차 독립시행이며, 과거 출현 빈도·패턴은 다음 회차의 개별 번호 당첨 확률에 어떠한 영향도 주지 않는다(도박사의 오류 참고).
-    위 표의 조건 범위는 스크리닝 필터 기준일 뿐, 당첨 가능성과는 무관하다.</p>
+    <p><b>안내.</b> 본 리포트는 로또 6/45 과거 당첨 데이터의 분포를 정리한 오락·참고용 자료이며, 향후 당첨 확률을 보장하지 않습니다. 로또는 매 회차 독립시행으로 모든 조합의 1등 확률은 동일합니다.</p>
   </div>
 
 </div>
