@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/2dast/lotto/compare/v1.4.0...v1.5.0) (2026-12-14)
+
+
+### Features
+
+* **lotto:** 결정론적 시드·커버리지 선별·누적 채점 도입 ([e0266e2](https://github.com/2dast/lotto/commit/e0266e23d7768224ab8cf1ab1abfa88928bc2f4a))
+
+
+### Bug Fixes
+
+* **lotto:** 커버리지 선별 가중치 조정 (W_COVER 0.3 → 1.5) ([ccf9d31](https://github.com/2dast/lotto/commit/ccf9d31b1bca937a3abf363026b72a33503223b7))
+
 ## [1.4.0](https://github.com/2dast/lotto/compare/v1.3.0...v1.4.0) (2026-11-16)
 
 
