@@ -3,6 +3,7 @@ import { weightedSample, generateCombo, generatePredictions } from "./generate";
 import { passesFilters } from "./filters";
 import { ALL_NUMBERS } from "./score";
 import { loadRules } from "./rules";
+import { createRng } from "./rng";
 import type { PatternFilters, Rules } from "./rules";
 
 const uniformScores: Record<number, number> = Object.fromEntries(ALL_NUMBERS.map((n) => [n, 1]));
@@ -129,6 +130,12 @@ describe("generatePredictions", () => {
         expect(combo).not.toContain(n);
       }
     }
+  });
+
+  it("같은 시드의 rng를 주면 결과가 동일하다", () => {
+    const run = (seed: number) => generatePredictions(rules, uniformScores, undefined, createRng(seed));
+    expect(run(1253001)).toEqual(run(1253001));
+    expect(run(1253001)).not.toEqual(run(1253002));
   });
 
   it("works with real RULES.md-derived rules", () => {

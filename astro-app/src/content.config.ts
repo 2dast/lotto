@@ -72,12 +72,15 @@ const draws = defineCollection({
 
 const predictionOptionSchema = z.object({
   predictions: z.array(z.array(z.number())),
+  seed: z.number().optional(),
+  rules_hash: z.string().optional(),
 });
 
 const predictionSchema = z.object({
   file: z.string(),
   based_on_drwNo: z.number(),
   generated_at: z.string(),
+  draws_hash: z.string().optional(),
   option1: predictionOptionSchema,
   option2: predictionOptionSchema.nullable(),
   option3: predictionOptionSchema.nullable().optional(),

@@ -2,37 +2,52 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { loadRules } from "../../lib/lotto/rules";
 import { scoreNumbers, type Draw } from "../../lib/lotto/score";
-import { generatePredictions } from "../../lib/lotto/generate";
+import { generateSelectedPredictions } from "../../lib/lotto/select";
+import { createRng, seedFor } from "../../lib/lotto/rng";
+import { hashDraws, hashText } from "../../lib/lotto/snapshot";
 import { recentNumberSet } from "../../lib/lotto/filters";
 
 export interface PredictionOption {
   predictions: number[][];
+  // 생성에 쓴 결정론적 시드(회차×1000+안 번호). 시드 도입 전 파일에는 없다.
+  seed?: number;
+  // 생성에 쓴 RULES 파일 내용의 sha256. 룰이 바뀌었는지 나중에 대조하는 용도.
+  rules_hash?: string;
 }
 
 export interface PredictionSet {
   based_on_drwNo: number;
   generated_at: string;
+  // 생성에 쓴 당첨 데이터(회차+번호)의 sha256. 데이터가 정정됐는지 나중에 대조하는 용도.
+  draws_hash?: string;
   option1: PredictionOption;
   option2: PredictionOption | null;
   option3?: PredictionOption | null;
 }
 
-export function generateOption(rulesPath: string, draws: Draw[]): PredictionOption | null {
+export function generateOption(
+  rulesPath: string,
+  draws: Draw[],
+  optionNo = 1,
+  candidateCount?: number,
+): PredictionOption | null {
   if (!existsSync(rulesPath)) {
     return null;
   }
+  const nextDraw = draws.reduce((max, d) => Math.max(max, d.drwNo), 0) + 1;
+  const seed = seedFor(nextDraw, optionNo);
   const rules = loadRules(rulesPath);
   const scores = scoreNumbers(draws, rules);
   const recentLimit = rules.pattern_filters.recent_limit;
   const recentNumbers = recentLimit ? recentNumberSet(draws, recentLimit.window) : undefined;
-  const predictions = generatePredictions(rules, scores, recentNumbers);
+  const predictions = generateSelectedPredictions(rules, scores, recentNumbers, createRng(seed), candidateCount);
   // 조건이 너무 엄격하면 세트가 모자라거나 비어도 조용히 저장·배포되므로 여기서 막는다.
   if (predictions.length < rules.num_predictions) {
     throw new Error(
       `${rulesPath}: 예측 ${rules.num_predictions}세트 중 ${predictions.length}세트만 생성됨 — 조건이 너무 엄격합니다`,
     );
   }
-  return { predictions };
+  return { predictions, seed, rules_hash: hashText(readFileSync(rulesPath, "utf-8")) };
 }
 
 export interface GenerateAndSaveOptions {
@@ -40,12 +55,14 @@ export interface GenerateAndSaveOptions {
   rules2Path: string;
   rules3Path?: string;
   outputDir: string;
+  // 후보 조합 수. 비우면 운영 기본값(20,000). 테스트에서 줄여 쓴다.
+  candidateCount?: number;
   // true면 다음 회차 예측이 이미 있어도 새 파일을 추가한다 (기존 파일은 건드리지 않는다).
   force?: boolean;
 }
 
 export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSaveOptions): PredictionSet {
-  const { rulesPath, rules2Path, rules3Path, outputDir, force = false } = options;
+  const { rulesPath, rules2Path, rules3Path, outputDir, candidateCount, force = false } = options;
 
   const lastDrwNo = draws.reduce((max, d) => Math.max(max, d.drwNo), 0);
   const nextDraw = lastDrwNo + 1;
@@ -59,12 +76,12 @@ export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSa
     }
   }
 
-  const option1 = generateOption(rulesPath, draws);
+  const option1 = generateOption(rulesPath, draws, 1, candidateCount);
   if (option1 === null) {
     throw new Error(`${rulesPath} 파일이 없습니다`);
   }
-  const option2 = generateOption(rules2Path, draws);
-  const option3 = rules3Path ? generateOption(rules3Path, draws) : null;
+  const option2 = generateOption(rules2Path, draws, 2, candidateCount);
+  const option3 = rules3Path ? generateOption(rules3Path, draws, 3, candidateCount) : null;
 
   const now = new Date();
   const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
@@ -81,6 +98,7 @@ export function generateAndSavePredictions(draws: Draw[], options: GenerateAndSa
   const output: PredictionSet = {
     based_on_drwNo: lastDrwNo,
     generated_at: generatedAt,
+    draws_hash: hashDraws(draws),
     option1,
     option2,
     option3,

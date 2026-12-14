@@ -10,11 +10,18 @@ import {
   type PredictionSet,
 } from "./predictions-loader";
 import type { Draw } from "../../lib/lotto/score";
+import { hashDraws, hashText } from "../../lib/lotto/snapshot";
+import { loadRules } from "../../lib/lotto/rules";
+import { passesFilters, recentNumberSet } from "../../lib/lotto/filters";
+import { overlapCount } from "../../lib/lotto/select";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REAL_RULES_PATH = path.resolve(__dirname, "../../../../RULES.md");
 const REAL_RULES_2_PATH = path.resolve(__dirname, "../../../../RULES_2.md");
 const REAL_RULES_3_PATH = path.resolve(__dirname, "../../../../RULES_3.md");
+
+// 합성 데이터는 필터 탈락률이 높아 기본 후보 수(20,000)로는 느리다. 테스트는 줄여서 돌린다.
+const FAST = 300;
 
 function makeDraws(count: number): Draw[] {
   const draws: Draw[] = [];
@@ -33,7 +40,7 @@ describe("generateOption", () => {
 
   it("returns predictions with correct count when rules path exists", () => {
     const draws = makeDraws(30);
-    const result = generateOption(REAL_RULES_PATH, draws);
+    const result = generateOption(REAL_RULES_PATH, draws, 1, FAST);
     expect(result).not.toBeNull();
     expect(Array.isArray(result!.predictions)).toBe(true);
     expect(result!.predictions.length).toBeGreaterThan(0);
@@ -43,13 +50,66 @@ describe("generateOption", () => {
   });
 });
 
+describe("generateOption: seed", () => {
+  it("시드를 회차×1000+안 번호로 기록한다", () => {
+    const draws = makeDraws(30); // 다음 회차 31
+    expect(generateOption(REAL_RULES_PATH, draws, 1, FAST)!.seed).toBe(31001);
+    expect(generateOption(REAL_RULES_2_PATH, draws, 2, FAST)!.seed).toBe(31002);
+  });
+
+  it("같은 데이터·같은 안이면 번호가 항상 같고, 안 번호가 다르면 달라진다", () => {
+    const draws = makeDraws(60);
+    const first = generateOption(REAL_RULES_PATH, draws, 1, FAST);
+    expect(generateOption(REAL_RULES_PATH, draws, 1, FAST)).toEqual(first);
+    expect(generateOption(REAL_RULES_PATH, draws, 2, FAST)!.predictions).not.toEqual(first!.predictions);
+  });
+});
+
+// 운영과 같은 조건: 실제 draws.json, 실제 RULES, 기본 후보 수(20,000). 느려서 시간 제한을 넉넉히 둔다.
+describe("generateOption: 실제 데이터 + 운영 기본 후보 수", () => {
+  const REAL_DRAWS_PATH = path.resolve(__dirname, "../../../../data/draws.json");
+  const draws = JSON.parse(readFileSync(REAL_DRAWS_PATH, "utf-8")) as Draw[];
+  const nextDraw = draws.reduce((max, d) => Math.max(max, d.drwNo), 0) + 1;
+
+  for (const [label, rulesPath, optionNo] of [
+    ["1안", REAL_RULES_PATH, 1],
+    ["2안", REAL_RULES_2_PATH, 2],
+  ] as const) {
+    it(`${label}: 개수·필터·겹침·재현성을 지킨다`, () => {
+      const rules = loadRules(rulesPath);
+      const recentLimit = rules.pattern_filters.recent_limit;
+      const recent = recentLimit ? recentNumberSet(draws, recentLimit.window) : undefined;
+
+      const result = generateOption(rulesPath, draws, optionNo)!;
+      expect(result.seed).toBe(nextDraw * 1000 + optionNo);
+      expect(result.predictions).toHaveLength(rules.num_predictions);
+      for (const combo of result.predictions) {
+        expect(passesFilters(combo, rules.pattern_filters, recent), `${label} ${combo}`).toBe(true);
+      }
+
+      const sets = result.predictions;
+      for (let i = 0; i < sets.length; i++)
+        for (let j = i + 1; j < sets.length; j++)
+          expect(overlapCount(sets[i], sets[j]), `${label} ${sets[i]} / ${sets[j]}`).toBeLessThan(3);
+
+      expect(generateOption(rulesPath, draws, optionNo)).toEqual(result);
+    }, 60000);
+  }
+
+  it("2안 컨셉: 40번대를 배제한다 (RULES_2.md의 zone 40 45 min 0 max 0)", () => {
+    const result = generateOption(REAL_RULES_2_PATH, draws, 2)!;
+    for (const combo of result.predictions) expect(combo.every((n) => n < 40)).toBe(true);
+  }, 60000);
+});
+
 describe("generateOption: recent_max", () => {
   it("keeps every set within the recent_max limit for all three rule files", () => {
-    const draws = makeDraws(60);
-    const recent = new Set(draws.slice(-5).flatMap((d) => d.numbers));
     for (const rulesPath of [REAL_RULES_PATH, REAL_RULES_2_PATH, REAL_RULES_3_PATH]) {
+      // 시드가 회차로 정해지므로, 같은 입력을 반복하지 않도록 회차 수를 바꿔 가며 확인한다.
       for (let i = 0; i < 20; i++) {
-        const result = generateOption(rulesPath, draws)!;
+        const draws = makeDraws(60 + i);
+        const recent = new Set(draws.slice(-5).flatMap((d) => d.numbers));
+        const result = generateOption(rulesPath, draws, 1, FAST)!;
         for (const combo of result.predictions) {
           expect(combo.filter((n) => recent.has(n)).length, `${rulesPath} ${combo}`).toBeLessThanOrEqual(3);
         }
@@ -71,6 +131,7 @@ describe("generateAndSavePredictions", () => {
         rulesPath: path.join(tmpdir(), "missing-rules.md"),
         rules2Path: REAL_RULES_2_PATH,
         outputDir,
+        candidateCount: FAST,
       }),
     ).toThrow();
   });
@@ -82,6 +143,7 @@ describe("generateAndSavePredictions", () => {
       rulesPath: REAL_RULES_PATH,
       rules2Path: REAL_RULES_2_PATH,
       outputDir,
+      candidateCount: FAST,
     });
 
     expect(result.based_on_drwNo).toBe(30);
@@ -97,6 +159,41 @@ describe("generateAndSavePredictions", () => {
     const written = JSON.parse(readFileSync(path.join(roundDir, files[0]), "utf-8")) as PredictionSet;
     expect(written.based_on_drwNo).toBe(30);
     expect(written.option1.predictions.length).toBeGreaterThan(0);
+    expect(written.option1.seed).toBe(31001);
+    expect(written.option2?.seed).toBe(31002);
+    // 생성 입력 스냅샷: 룰 파일 내용과 당첨 데이터의 해시
+    expect(written.draws_hash).toBe(hashDraws(draws));
+    expect(written.option1.rules_hash).toBe(hashText(readFileSync(REAL_RULES_PATH, "utf-8")));
+    expect(written.option2?.rules_hash).toBe(hashText(readFileSync(REAL_RULES_2_PATH, "utf-8")));
+  });
+
+  it("당첨 데이터가 정정되면 같은 회차여도 draws_hash가 달라진다", () => {
+    const draws = makeDraws(30);
+    const corrected = structuredClone(draws);
+    corrected[10].numbers = [40, 41, 42, 43, 44, 45];
+    const save = (d: Draw[]) =>
+      generateAndSavePredictions(d, {
+        rulesPath: REAL_RULES_PATH,
+        rules2Path: REAL_RULES_2_PATH,
+        outputDir: tempDir(),
+        candidateCount: FAST,
+      });
+    expect(save(corrected).draws_hash).not.toBe(save(draws).draws_hash);
+  });
+
+  it("같은 데이터로 따로 두 번 생성해도 저장된 번호가 동일하다", () => {
+    const draws = makeDraws(30);
+    const run = () =>
+      generateAndSavePredictions(draws, {
+        rulesPath: REAL_RULES_PATH,
+        rules2Path: REAL_RULES_2_PATH,
+        outputDir: tempDir(),
+        candidateCount: FAST,
+      });
+    const a = run();
+    const b = run();
+    expect(b.option1).toEqual(a.option1);
+    expect(b.option2).toEqual(a.option2);
   });
 
   it("sets option2 to null when rules2Path does not exist", () => {
@@ -106,6 +203,7 @@ describe("generateAndSavePredictions", () => {
       rulesPath: REAL_RULES_PATH,
       rules2Path: path.join(tmpdir(), "missing-rules-2.md"),
       outputDir,
+      candidateCount: FAST,
     });
     expect(result.option2).toBeNull();
   });
@@ -117,6 +215,7 @@ describe("generateAndSavePredictions", () => {
       rules2Path: REAL_RULES_2_PATH,
       rules3Path: REAL_RULES_3_PATH,
       outputDir: tempDir(),
+      candidateCount: FAST,
     });
     expect(withThird.option3).not.toBeNull();
     expect(withThird.option3!.predictions.length).toBeGreaterThan(0);
@@ -125,6 +224,7 @@ describe("generateAndSavePredictions", () => {
       rulesPath: REAL_RULES_PATH,
       rules2Path: REAL_RULES_2_PATH,
       outputDir: tempDir(),
+      candidateCount: FAST,
     });
     expect(withoutThird.option3).toBeNull();
   });
@@ -138,6 +238,7 @@ describe("generateAndSavePredictions: once per round", () => {
     rulesPath: REAL_RULES_PATH,
     rules2Path: REAL_RULES_2_PATH,
     outputDir,
+    candidateCount: FAST,
   });
 
   it("skips generation when the next round already has a prediction file", () => {
